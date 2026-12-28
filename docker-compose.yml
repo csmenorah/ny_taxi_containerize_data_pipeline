@@ -1,0 +1,66 @@
+services:
+  pgdatabase:
+    image: postgres:latest
+    container_name: pgdatabase
+    environment:
+      POSTGRES_USER: ${pg_user:-root}
+      POSTGRES_PASSWORD: ${pg_password:-root}
+      POSTGRES_DB: ${pg_db:-ny_taxi}
+    ports:
+      - "5432:5432"
+    volumes:
+      # Postgres 18+ stores versioned data directories under /var/lib/postgresql
+      - ny_taxi_postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${pg_user:-root} -d ${pg_db:-ny_taxi}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ny_taxi_network
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${pgadmin_email:-admin@admin.com}
+      PGADMIN_DEFAULT_PASSWORD: ${pgadmin_password:-root}
+    ports:
+      - "8080:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      pgdatabase:
+        condition: service_healthy
+    networks:
+      - ny_taxi_network
+
+  ny_taxi:
+    image: ny-taxi:0.0.1
+    build:
+      context: .
+      dockerfile: Dockerfile.pipe
+      target: ny_taxi
+    container_name: ny_taxi_ingest
+    env_file:
+      - .env
+    environment:
+      pg_host: pgdatabase
+      pg_port: "5432"
+      pg_db: ${pg_db:-ny_taxi}
+    volumes:
+      - ./data:/app/data:ro
+    depends_on:
+      pgdatabase:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - ny_taxi_network
+
+volumes:
+  ny_taxi_postgres_data:
+  pgadmin_data:
+
+networks:
+  ny_taxi_network:
+    driver: bridge

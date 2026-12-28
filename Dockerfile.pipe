@@ -1,0 +1,59 @@
+
+# ==============================================================================
+# Stage 1: base
+# Shared Python + uv environment and installed project dependencies.
+# Both target images below inherit from this stage to avoid duplicating setup.
+# ==============================================================================
+FROM python:3.13.10-slim AS base
+
+# Copy the uv package manager binary from Astral's official image
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/
+
+# Set /app as the default working directory inside the container
+WORKDIR /app
+
+# Put the uv virtual environment on PATH so installed tools/packages run directly,
+# and add /app to PYTHONPATH so top-level packages (like `pipeline`) can be imported
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH="/app"
+
+# Copy dependency manifests first so Docker caches the dependency install layer
+# unless pyproject.toml, uv.lock, or .python-version changes
+COPY "pyproject.toml" "uv.lock" ".python-version" ./
+
+# Install third-party dependencies strictly from uv.lock (without the local package yet)
+RUN uv sync --locked --no-install-project
+
+# Copy the local package source and install the project into .venv
+COPY README.md ./
+COPY src/ src/
+RUN uv sync --locked
+
+# ==============================================================================
+# Stage 2: test_pipeline
+# Minimal image for running the sample pipeline script.
+# Build with: docker build -f Dockerfile.pipe --target test_pipeline -t test-pipeline:v1 .
+# ==============================================================================
+FROM base AS test_pipeline
+
+# Copy the sample pipeline script into /app/pipeline/
+COPY pipeline/pipeline.py ./pipeline/pipeline.py
+
+# Run pipeline.py when the container starts (pass the day arg at `docker run`)
+ENTRYPOINT ["uv", "run", "python", "pipeline/pipeline.py"]
+
+# ==============================================================================
+# Stage 3: ny_taxi
+# Image containing the green and yellow NYC taxi ingestion scripts.
+# Build with: docker build -f Dockerfile.pipe --target ny_taxi -t ny-taxi:v1 .
+# ==============================================================================
+FROM base AS ny_taxi
+
+# Preserve the pipeline/ingest_scripts/ layout so imports like
+# `from pipeline.ingest_scripts import ...` resolve inside the container
+COPY pipeline/ingest_scripts/ ./pipeline/ingest_scripts/
+
+# Run the package entrypoint in src/ to ingest both green and yellow taxi data
+# (any extra CLI args like --pg-host are forwarded to both ingest scripts)
+ENTRYPOINT ["uv", "run", "python", "src/de_zoomcamp_docker_2026/__init__.py"]
+
