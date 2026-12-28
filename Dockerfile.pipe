@@ -1,9 +1,9 @@
 # ==============================================================================
-# Stage: ny_taxi
-# Python + uv image for ingesting green and yellow NYC taxi data into Postgres.
-# Build with: docker build -f Dockerfile.pipe --target ny_taxi -t ny-taxi:0.0.1 .
+# Stage 1: base
+# Shared Python + uv environment and installed project dependencies.
+# Both target images below inherit from this stage to avoid duplicating setup.
 # ==============================================================================
-FROM python:3.13.10-slim AS ny_taxi
+FROM python:3.13.10-slim AS base
 
 # Copy the uv package manager binary from Astral's official image
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/
@@ -27,6 +27,26 @@ RUN uv sync --locked --no-install-project
 COPY README.md ./
 COPY src/ src/
 RUN uv sync --locked
+
+# ==============================================================================
+# Stage 2: test_pipeline
+# Minimal image for running the sample pipeline script.
+# Build with: docker build -f Dockerfile.pipe --target test_pipeline -t test-pipeline:v1 .
+# ==============================================================================
+FROM base AS test_pipeline
+
+# Copy the sample pipeline script into /app/pipeline/
+COPY pipeline/pipeline.py ./pipeline/pipeline.py
+
+# Run pipeline.py when the container starts (pass the day arg at `docker run`)
+ENTRYPOINT ["uv", "run", "python", "pipeline/pipeline.py"]
+
+# ==============================================================================
+# Stage 3: ny_taxi
+# Image containing the green and yellow NYC taxi ingestion scripts.
+# Build with: docker build -f Dockerfile.pipe --target ny_taxi -t ny-taxi:0.0.1 .
+# ==============================================================================
+FROM base AS ny_taxi
 
 # Preserve the pipeline/ingest_scripts/ layout so imports like
 # `from pipeline.ingest_scripts import ...` resolve inside the container
